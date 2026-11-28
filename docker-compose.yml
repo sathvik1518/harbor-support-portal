@@ -1,0 +1,14 @@
+# Local PostgreSQL for the portal: `docker compose up -d`
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: portal
+      POSTGRES_PASSWORD: portal
+      POSTGRES_DB: support_portal
+    ports:
+      - "5433:5432"        # 5433 so it never clashes with a Postgres already on 5432
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:

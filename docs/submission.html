@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Customer Support Portal with Knowledge Base</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm; }
+  body { font: 10.5pt/1.5 "Segoe UI", Arial, sans-serif; color: #161a20; }
+  h1 { font-size: 24pt; margin: 0 0 4pt; letter-spacing: -.02em; }
+  h2 { font-size: 14pt; margin: 22pt 0 6pt; padding-bottom: 3pt; border-bottom: 1.5pt solid #0b5d56; color: #0b5d56; break-after: avoid; }
+  h3 { font-size: 11pt; margin: 12pt 0 3pt; break-after: avoid; }
+  p, li { margin: 3pt 0; } ul { padding-left: 16pt; }
+  table { border-collapse: collapse; width: 100%; margin: 6pt 0; font-size: 9.5pt; break-inside: avoid; }
+  th, td { border: .5pt solid #c9c7be; padding: 4pt 7pt; text-align: left; vertical-align: top; }
+  th { background: #eef3f1; }
+  code, pre { font-family: Consolas, monospace; font-size: 9pt; background: #f4f4f0; }
+  pre { padding: 7pt 9pt; border: .5pt solid #ddd; white-space: pre-wrap; break-inside: avoid; }
+  figure { margin: 10pt 0; break-inside: avoid; } figure img { width: 100%; border: .5pt solid #c9c7be; }
+  figcaption { font-size: 9pt; color: #555; margin-top: 2pt; }
+  .sub { color: #555; font-size: 11pt; } .ok { color: #1a7f4b; font-weight: 600; }
+</style></head><body>
+
+<h1>Customer Support Portal with Knowledge Base</h1>
+<p class="sub">Harbor Help Center &mdash; React multi-page UI · FastAPI · PostgreSQL · JWT/RBAC · secure uploads · CMS-managed FAQ · end-to-end tests</p>
+
+<h2>1. What was built</h2>
+<p>A support portal where <b>customers</b> submit tickets, attach files and track status, and <b>support agents</b> (human staff) respond to tickets and manage the ticket queue. Role-based screens differ for customers, agents and admins. FAQ and knowledge-base content is managed through a built-in CMS and published to the public site.</p>
+
+<h3>Requirement coverage</h3>
+<table>
+<tr><th style="width:30%">Requirement</th><th>Where it is implemented</th></tr>
+<tr><td>Customers submit tickets, attach files, track status</td><td><code>POST /api/tickets</code>, <code>/attachments</code>; pages <i>New ticket</i> and <i>My tickets</i> with status dots (Open, In progress, Resolved, Closed)</td></tr>
+<tr><td>Agents respond and manage ticket queues</td><td>Ticket queue with search and status/assignee filters; ticket view with reply box, internal notes, status, priority and assignee controls; dashboard counts</td></tr>
+<tr><td>Role-based screens</td><td>Customer, Agent and Admin each get their own navigation and pages; route guards in React plus server-side checks on every endpoint</td></tr>
+<tr><td>CMS-managed FAQ / knowledge section</td><td><i>Manage content</i> screen (create, edit with live preview, publish/unpublish, delete); public <i>FAQ</i> accordion and searchable <i>Knowledge base</i></td></tr>
+<tr><td>React multi-page UI</td><td>React Router, 14 routes, shared layout, protected routes, loading and error states</td></tr>
+<tr><td>FastAPI backend</td><td>REST API with Pydantic validation and auto docs at <code>/docs</code></td></tr>
+<tr><td>PostgreSQL relationships</td><td>5 tables with foreign keys and cascades (section 3)</td></tr>
+<tr><td>JWT / RBAC</td><td>bcrypt passwords, signed 60-minute JWT, <code>require_roles()</code> dependency (section 4)</td></tr>
+<tr><td>Secure upload validation</td><td>Allow-list, size limit, magic-number check, safe names, random storage, safe download (section 5)</td></tr>
+<tr><td>End-to-end test</td><td>13 API tests + Playwright browser test of the full journey (section 7)</td></tr>
+</table>
+<p><i>Note:</i> "agents" means human support staff, as in Zendesk or Freshdesk, not AI agents.</p>
+
+<h2>2. Architecture</h2>
+<pre>Browser (React + React Router, Vite :5173)
+   |  /api/*  (Vite proxy in dev; same origin)
+   v
+FastAPI (:8000)  --  JWT auth dependency --&gt; role check --&gt; route handler
+   |                                                |
+   |  SQLAlchemy 2 (psycopg 3)                      +--&gt; uploads/  (random file names, outside any public folder)
+   v
+PostgreSQL 16 (Docker, :5433)</pre>
+<p>Backend files: <code>main.py</code> (routes), <code>models.py</code> (tables), <code>security.py</code> (JWT, bcrypt, RBAC), <code>uploads.py</code> (validation), <code>seed.py</code> (demo data), <code>tests/</code>. Frontend: <code>src/pages/*</code>, <code>auth.jsx</code> (context + route guard), <code>api.js</code> (fetch wrapper).</p>
+
+<h2>3. Database design</h2>
+<table>
+<tr><th>Table</th><th>Key columns</th><th>Relationships</th></tr>
+<tr><td>users</td><td>id, email (unique), name, password_hash, role (customer/agent/admin)</td><td>&mdash;</td></tr>
+<tr><td>tickets</td><td>id, subject, description, status, priority, created/updated</td><td><code>customer_id</code> &rarr; users; <code>assignee_id</code> &rarr; users (nullable)</td></tr>
+<tr><td>comments</td><td>id, body, <b>internal</b> flag, created</td><td><code>ticket_id</code> &rarr; tickets (cascade delete); <code>author_id</code> &rarr; users</td></tr>
+<tr><td>attachments</td><td>id, filename, stored_name, content_type, size</td><td><code>ticket_id</code> &rarr; tickets (cascade delete); <code>uploaded_by</code> &rarr; users</td></tr>
+<tr><td>articles</td><td>id, kind (faq/article), title, unique slug, category, body, published</td><td><code>author_id</code> &rarr; users</td></tr>
+</table>
+
+<h2>4. Authentication and role-based access control</h2>
+<table>
+<tr><th>Capability</th><th>Customer</th><th>Agent</th><th>Admin</th></tr>
+<tr><td>Register / sign in</td><td>yes</td><td>yes</td><td>yes</td></tr>
+<tr><td>Create ticket, upload, reply</td><td>own tickets</td><td>any ticket</td><td>any ticket</td></tr>
+<tr><td>See ticket list</td><td>own only</td><td>all</td><td>all</td></tr>
+<tr><td>Close ticket</td><td>own only</td><td>yes</td><td>yes</td></tr>
+<tr><td>Change status/priority, assign</td><td>no (403)</td><td>yes</td><td>yes</td></tr>
+<tr><td>Internal notes (read/write)</td><td>no &mdash; filtered server-side</td><td>yes</td><td>yes</td></tr>
+<tr><td>Dashboard stats, manage FAQ/KB (CMS)</td><td>no (403)</td><td>yes</td><td>yes</td></tr>
+<tr><td>Change user roles</td><td>no</td><td>no (403)</td><td>yes (not own role)</td></tr>
+</table>
+<ul>
+<li>Passwords hashed with <b>bcrypt</b>; JWT signed with a secret from the environment and expires in 60 minutes.</li>
+<li>The role is read from the database on every request, so a role change takes effect immediately.</li>
+<li>Registration always creates a <code>customer</code>; a role sent by the client is ignored.</li>
+<li>A customer requesting another customer's ticket or file receives <b>404</b>, so ticket ids cannot be probed.</li>
+<li>Login returns the same message for a wrong email and a wrong password.</li>
+</ul>
+
+<h2>5. Secure upload validation</h2>
+<p>Every file passes all checks on the <b>server</b>; the browser repeats the first three only to give a quicker message.</p>
+<table>
+<tr><th>#</th><th>Check</th><th>Result when it fails</th></tr>
+<tr><td>1</td><td>Extension is on the allow-list: png, jpg, jpeg, pdf, docx, txt</td><td>415</td></tr>
+<tr><td>2</td><td>Size &le; 5 MB, read in chunks (a huge body is never held whole)</td><td>413</td></tr>
+<tr><td>3</td><td>File is not empty</td><td>400</td></tr>
+<tr><td>4</td><td>Magic number matches the extension (a program renamed <code>.png</code> is rejected)</td><td>415</td></tr>
+<tr><td>5</td><td>Filename cleaned: folder part and unsafe characters removed (<code>../../x.pdf</code> becomes <code>x.pdf</code>)</td><td>&mdash;</td></tr>
+<tr><td>6</td><td>Stored under a random UUID name, outside any public folder; at most 10 files per ticket</td><td>409 if over the limit</td></tr>
+<tr><td>7</td><td>Download requires sign-in and access to the ticket; served as an attachment with <code>X-Content-Type-Options: nosniff</code></td><td>401 / 404</td></tr>
+</table>
+
+<h2>6. API summary</h2>
+<table>
+<tr><th>Method and path</th><th>Access</th><th>Purpose</th></tr>
+<tr><td>POST /api/auth/register, /login; GET /api/auth/me</td><td>public / signed in</td><td>Account and token</td></tr>
+<tr><td>GET, POST /api/tickets; GET, PATCH /api/tickets/{id}</td><td>signed in (scoped by role)</td><td>List, create, view, update</td></tr>
+<tr><td>POST /api/tickets/{id}/comments; /attachments</td><td>signed in (ticket access)</td><td>Reply, upload</td></tr>
+<tr><td>GET /api/attachments/{id}/download</td><td>signed in (ticket access)</td><td>Safe download</td></tr>
+<tr><td>GET /api/stats, /api/agents</td><td>agent, admin</td><td>Dashboard, assignee list</td></tr>
+<tr><td>GET /api/articles, /api/articles/{slug}</td><td>public</td><td>Published FAQ and knowledge base, search</td></tr>
+<tr><td>GET, POST, PUT, DELETE /api/cms/articles</td><td>agent, admin</td><td>CMS (drafts and publishing)</td></tr>
+<tr><td>GET /api/users; PATCH /api/users/{id}/role</td><td>admin</td><td>User administration</td></tr>
+</table>
+
+<h2>7. Testing</h2>
+<p><span class="ok">13 API tests passed</span> against a separate PostgreSQL test database that is emptied between tests (the suite refuses to run on a database whose name does not end in <code>_test</code>). They cover registration rules, bad logins and tokens, every RBAC boundary, internal-note privacy, ticket validation and filters, all upload accept/reject cases, the CMS publish flow, and one complete journey (publish FAQ &rarr; customer registers and opens ticket with a PDF &rarr; agent assigns, replies and resolves &rarr; customer replies, which reopens it, then closes).</p>
+<p><span class="ok">2 browser end-to-end tests passed</span> (Playwright, real Chromium, real API and database): public pages; protected-route redirect; registration; ticket with attachment; disallowed file blocked; customer denied from staff pages; agent assigns, writes an internal note and a public reply, resolves; agent publishes a FAQ through the CMS; customer sees the reply but not the internal note, and the new FAQ; customer closes the ticket; admin roles page; wrong-password error.</p>
+<p>The end-to-end run found and fixed a real race: a reply sent at the same moment as an agent's status change could overwrite that change. The reply's automatic status update is now a conditional <code>UPDATE</code>.</p>
+
+<h2>8. Screens</h2>
+<figure><img src="screens/01-home.png"><figcaption>Public help center with search, common questions and guides.</figcaption></figure>
+<figure><img src="screens/02-faq.png"><figcaption>FAQ page (content comes from the CMS).</figcaption></figure>
+<figure><img src="screens/03-login.png"><figcaption>Sign in.</figcaption></figure>
+<figure><img src="screens/04-customer-tickets.png"><figcaption>Customer: My tickets.</figcaption></figure>
+<figure><img src="screens/05-new-ticket.png"><figcaption>Customer: new ticket with an attachment.</figcaption></figure>
+<figure><img src="screens/06-customer-ticket.png"><figcaption>Customer: ticket detail with status and attachment.</figcaption></figure>
+<figure><img src="screens/07-upload-blocked.png"><figcaption>Upload validation: a .exe file is refused.</figcaption></figure>
+<figure><img src="screens/08-rbac-denied.png"><figcaption>RBAC: a customer opening a staff page is denied.</figcaption></figure>
+<figure><img src="screens/09-agent-dashboard.png"><figcaption>Agent: dashboard with queue counts.</figcaption></figure>
+<figure><img src="screens/10-agent-queue.png"><figcaption>Agent: ticket queue with search and filters.</figcaption></figure>
+<figure><img src="screens/11-agent-ticket.png"><figcaption>Agent: ticket with internal note (dashed), public reply, status, priority and assignee controls.</figcaption></figure>
+<figure><img src="screens/12-cms-list.png"><figcaption>CMS: content list with draft/published state.</figcaption></figure>
+<figure><img src="screens/13-cms-editor.png"><figcaption>CMS: editor with live preview.</figcaption></figure>
+<figure><img src="screens/14-customer-sees-reply.png"><figcaption>Customer sees the agent's public reply; the internal note is not sent to the customer.</figcaption></figure>
+<figure><img src="screens/15-admin-users.png"><figcaption>Admin: user roles.</figcaption></figure>
+
+<h2>9. How to run</h2>
+<pre>docker compose up -d                                   # PostgreSQL on :5433
+cd backend  &amp;&amp; pip install -r requirements-dev.txt &amp;&amp; python -m uvicorn main:app --port 8000
+cd frontend &amp;&amp; npm install &amp;&amp; npm run dev            # http://localhost:5173
+cd backend  &amp;&amp; python -m pytest tests -q               # API tests
+python -m pytest e2e -q                                # browser end-to-end test (app running)</pre>
+<p>Demo logins (password <code>Passw0rd!</code>): customer@example.com, agent@example.com, admin@example.com.</p>
+
+<h2>10. Known limits and next steps</h2>
+<ul>
+<li>No password reset, email notifications or login rate limiting yet.</li>
+<li>Uploads are stored on local disk; production should use object storage with antivirus scanning.</li>
+<li>Tables are created with <code>create_all</code>; production should use Alembic migrations.</li>
+<li>JWT is kept in <code>localStorage</code>; an httpOnly cookie would reduce XSS exposure.</li>
+<li>Possible extension: suggested replies drafted by an AI model for human agents to review.</li>
+</ul>
+</body></html>
