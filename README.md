@@ -2,6 +2,8 @@
 
 Customers submit tickets, attach files and track status. Support **agents** (human staff) answer tickets and manage the queue. Admins also manage users. A CMS-managed FAQ and knowledge base is public.
 
+**Live demo:** https://harbor-support-portal.vercel.app (use the demo sign-in buttons on the login page)
+
 **Stack:** React (Vite, React Router) · FastAPI · PostgreSQL (SQLAlchemy) · JWT + role-based access control · Playwright end-to-end tests
 
 ## Roles
